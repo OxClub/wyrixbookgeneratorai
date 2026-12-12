@@ -41,7 +41,6 @@ import java.util.concurrent.TimeUnit
 
 /** Play Console me privacy policy URL yahi dalna hai (GitHub Pages: Settings > Pages > main / root). */
 const val PRIVACY_URL = "https://oxclub.github.io/wyrixbookgeneratorai/privacy_policy.html"
-const val GITHUB_URL = "https://github.com/OxClub/wyrixbookgeneratorai"
 /** Play AI-content policy: users ko offensive/galat content report karne ka tareeka chahiye. Apna support email yahan dalein. */
 const val SUPPORT_EMAIL = "oxclub@proton.me"
 val GENRES = listOf("Story", "Novel", "Self-help", "Kids", "Educational", "Biography")
@@ -404,7 +403,6 @@ fun AboutScreen(onBack: () -> Unit) {
             Text("Privacy", fontWeight = FontWeight.Bold)
             Text("• Your prompts and the text being written are sent directly from your phone to the AI providers whose API keys you added (for example Google Gemini, Groq, OpenRouter). Their own privacy policies apply to that data.\n• Your API keys are stored encrypted on this device and are never sent to us.\n• Books are stored only on your device. We run no servers and collect no personal data.\n• You can delete any book, or clear the app data, at any time.", color = Muted, fontSize = 13.sp, lineHeight = 19.sp)
             GhostButton("🔗  Full privacy policy") { openUrl(ctx, PRIVACY_URL) }
-            GhostButton("💻  Developer: OxClub on GitHub") { openUrl(ctx, GITHUB_URL) }
         }
         Glass(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text("AI content notice", fontWeight = FontWeight.Bold)

@@ -22,8 +22,8 @@ android {
         applicationId = "com.wyrix.bookgenerator"
         minSdk = 29
         targetSdk = 36          // Play Store: 31 Aug 2026 se API 36 zaroori hai
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = 2
+        versionName = "1.0.1"
     }
 
     signingConfigs {
