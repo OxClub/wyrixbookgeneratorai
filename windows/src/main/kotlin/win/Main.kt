@@ -14,6 +14,13 @@ import kotlinx.coroutines.*
 import java.awt.*
 import java.io.File
 import java.net.URI
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.*
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.unit.sp
 import java.time.Instant
 import java.time.temporal.ChronoUnit
 import java.util.zip.*
@@ -66,25 +73,44 @@ fun epub(b: Book, out: File) = ZipOutputStream(out.outputStream()).use { z ->
         ch.indices.joinToString("") { "<item id=\"c$it\" href=\"c$it.xhtml\" media-type=\"application/xhtml+xml\"/>" } + "</manifest><spine>" + ch.indices.joinToString("") { "<itemref idref=\"c$it\"/>" } + "</spine></package>")
 }
 
+val Muted = Color(0xFFB7C8EE)
+val Gold = Color(0xFFFFC53D)
+val Grad = Brush.horizontalGradient(listOf(Color(0xFF38BDF8), Color(0xFF8B5CF6), Color(0xFFEC4899)))
+
 fun main() = application {
     Window(onCloseRequest = ::exitApplication, title = "WYRIX AI Book Generator") {
-        MaterialTheme(colorScheme = lightColorScheme(primary = Color(0xFF1D4ED8))) { Surface(Modifier.fillMaxSize()) { App() } }
+        MaterialTheme(colorScheme = darkColorScheme(
+            primary = Color(0xFF60A5FA), background = Color(0xFF0A1433), surface = Color(0xFF0A1433),
+            surfaceVariant = Color(0xFF172554), surfaceContainerHighest = Color(0xFF172554),
+            secondaryContainer = Color(0xFF1D4ED8), onSecondaryContainer = Color.White)) {
+            Surface(Modifier.fillMaxSize()) { App() }
+        }
     }
+}
+
+@Composable
+fun Panel(content: @Composable ColumnScope.() -> Unit) = Card(Modifier.fillMaxWidth()) {
+    Column(Modifier.padding(18.dp), Arrangement.spacedBy(8.dp), content = content)
 }
 
 @Composable
 fun App() {
     val ctx = remember { Context() }
     val scope = rememberCoroutineScope()
+    val clip = LocalClipboardManager.current
+    var screen by remember { mutableStateOf("home") }
     var job by remember { mutableStateOf<Job?>(null) }
     var msg by remember { mutableStateOf("") }
+    var tick by remember { mutableStateOf(0) }
+    var reading by remember { mutableStateOf<Book?>(null) }
+    var report by remember { mutableStateOf(false) }
     var prompt by remember { mutableStateOf("") }
     var pages by remember { mutableStateOf("100") }
     var lang by remember { mutableStateOf("hi") }
-    var keys by remember { mutableStateOf(false) }
-    var tick by remember { mutableStateOf(0) }
+    var genre by remember { mutableStateOf("Story") }
 
     fun start(id: Long) {
+        screen = "home"
         job = scope.launch {
             try { Engine.run(ctx, id) { msg = it; tick++ }; msg = "Book complete" }
             catch (e: CancellationException) { msg = "Paused" }
@@ -92,53 +118,122 @@ fun App() {
             finally { job = null; tick++ }
         }
     }
+    fun save(b: Book, x: String) {
+        pick(x)?.let { f -> scope.launch {
+            msg = "Saving..."
+            msg = try { withContext(Dispatchers.IO) { if (x == "pdf") pdf(b, f) else epub(b, f) }; "Saved ${f.name}" }
+            catch (e: Exception) { e.message ?: "Export failed" }
+        } }
+    }
 
-    Column(Modifier.padding(24.dp).verticalScroll(rememberScrollState()), Arrangement.spacedBy(12.dp)) {
-        TextButton({ keys = !keys }) { Text(if (keys) "Hide API keys" else "Add API keys") }
-        if (keys) Providers.provs.forEach { p ->
-            var v by remember { mutableStateOf(Prefs.keys(ctx).getString(p.id, "")) }
-            Row {
-                OutlinedTextField(v, { v = it; Prefs.keys(ctx).set(p.id, it) }, Modifier.weight(1f), label = { Text("${p.name} key") },
-                    visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(), singleLine = true)
-                TextButton({ web(p.keyUrl) }) { Text("Get key") }
+    if (report) AlertDialog({ report = false },
+        title = { Text("Report content") },
+        text = { Text("Email oxclub@proton.me with the book title and the text you want to report.") },
+        confirmButton = { Button({ runCatching { web("mailto:oxclub@proton.me?subject=Report%20content") } }) { Text("Open email app") } },
+        dismissButton = { TextButton({ clip.setText(AnnotatedString("oxclub@proton.me")); msg = "Email address copied"; report = false }) { Text("Copy address") } })
+
+    Column(Modifier.fillMaxSize().padding(24.dp), Arrangement.spacedBy(14.dp)) {
+        Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp)) {
+            Column(Modifier.weight(1f)) {
+                Text("WYRIX", style = TextStyle(brush = Grad, fontSize = 36.sp, fontWeight = FontWeight.Bold))
+                Text("AI BOOK GENERATOR & STORY WRITER", color = Gold, fontSize = 13.sp)
+            }
+            listOf("home" to "Library", "keys" to "Settings", "about" to "About").forEach { (k, n) ->
+                FilledTonalButton({ screen = k }) { Text(n) }
             }
         }
-        OutlinedTextField(prompt, { prompt = it }, Modifier.fillMaxWidth(), label = { Text("Describe your book or story") }, minLines = 3)
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedTextField(pages, { pages = it.filter(Char::isDigit) }, label = { Text("Pages (100 to 1000)") })
-            listOf("hi" to "Hindi", "en" to "English", "both" to "Both").forEach { (k, n) -> FilterChip(lang == k, { lang = k }, { Text(n) }) }
-        }
-        Button({
-            if (ContentFilter.blocked(prompt)) msg = "This content is not allowed"
-            else {
-                val id = System.currentTimeMillis()
-                Db.saveBook(Book(id, prompt, lang, (pages.toIntOrNull() ?: 100).coerceIn(100, 1000)))
-                start(id)
-            }
-        }, enabled = job == null && prompt.isNotBlank()) { Text("Write book") }
-        Text(msg)
-        if (job != null) TextButton({ job?.cancel() }) { Text("Pause") }
-        key(tick) {
-            Db.all().forEach { b ->
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(b.title.ifBlank { b.prompt.take(40) }, Modifier.weight(1f))
-                    if (b.status != "DONE") TextButton({ start(b.id) }, enabled = job == null) { Text("Resume") }
-                    listOf("pdf", "epub").forEach { x ->
-                        TextButton({
-                            pick(x)?.let { f -> scope.launch {
-                                msg = "Saving..."
-                                msg = try { withContext(Dispatchers.IO) { if (x == "pdf") pdf(b, f) else epub(b, f) }; "Saved ${f.name}" }
-                                catch (e: Exception) { e.message ?: "Export failed" }
-                            } }
-                        }, enabled = job == null) { Text(x.uppercase()) }
+        if (msg.isNotBlank()) Text(msg, color = Gold)
+        key(screen) {
+        Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), Arrangement.spacedBy(14.dp)) {
+            when (screen) {
+                "home" -> {
+                    Button({ screen = "new" }, Modifier.fillMaxWidth().height(56.dp), enabled = job == null) { Text("+ Create new book", fontSize = 18.sp) }
+                    if (job != null) OutlinedButton({ job?.cancel() }) { Text("Pause writing") }
+                    key(tick) {
+                        if (Db.all().isEmpty()) Text("No books yet. Add an API key in Settings, then create your first book.", color = Muted)
+                        Db.all().forEach { b -> Panel {
+                            val s = Db.sections(b.id)
+                            val done = s.count { it.status == "DONE" }
+                            Text(b.title.ifBlank { b.prompt.take(60) }, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                            Text("${b.genre} • ${b.pages} pages • ${b.lang} • ${if (b.status == "DONE") "DONE" else "$done/${s.size} sections"}", color = Muted)
+                            if (s.isNotEmpty()) LinearProgressIndicator({ done.toFloat() / s.size }, Modifier.fillMaxWidth())
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                if (b.status != "DONE") TextButton({ start(b.id) }, enabled = job == null) { Text("Resume") }
+                                TextButton({ reading = b; screen = "read" }) { Text("Read") }
+                                TextButton({ save(b, "pdf") }) { Text("PDF") }
+                                TextButton({ save(b, "epub") }) { Text("EPUB") }
+                                TextButton({ Db.delete(b.id); tick++ }, enabled = job == null) { Text("Delete") }
+                            }
+                        } }
                     }
-                    TextButton({ Db.delete(b.id); tick++ }, enabled = job == null) { Text("Delete") }
+                }
+                "new" -> {
+                    OutlinedTextField(prompt, { prompt = it }, Modifier.fillMaxWidth(), label = { Text("Describe your book or story") }, minLines = 4)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf("Story", "Novel", "Self-help", "Kids").forEach { g -> FilterChip(genre == g, { genre = g }, { Text(g) }) }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf("hi" to "Hindi", "en" to "English", "both" to "Both").forEach { (k, n) -> FilterChip(lang == k, { lang = k }, { Text(n) }) }
+                    }
+                    OutlinedTextField(pages, { pages = it.filter(Char::isDigit) }, label = { Text("Pages (100 to 1000)") })
+                    Button({
+                        if (!Providers.hasKeys(ctx)) { msg = "Add an API key in Settings first"; screen = "keys" }
+                        else if (ContentFilter.blocked(prompt)) msg = "This content is not allowed"
+                        else {
+                            val id = System.currentTimeMillis()
+                            Db.saveBook(Book(id, prompt, lang, (pages.toIntOrNull() ?: 100).coerceIn(100, 1000), genre = genre))
+                            start(id)
+                        }
+                    }, enabled = job == null && prompt.isNotBlank()) { Text("Write book") }
+                }
+                "keys" -> {
+                    key(tick) { Panel { Text("Total models", color = Muted); Text("${Providers.totalCached(ctx)}", color = Gold, fontSize = 30.sp) } }
+                    Providers.provs.forEach { p -> key(p.id) { Panel {
+                        var v by remember { mutableStateOf(Prefs.keys(ctx).getString(p.id, "")) }
+                        var help by remember { mutableStateOf(false) }
+                        var state by remember { mutableStateOf("${Providers.cachedCount(ctx, p)} models") }
+                        Text("${p.name}  •  $state", fontWeight = FontWeight.Bold)
+                        OutlinedTextField(v, { v = it; Prefs.keys(ctx).set(p.id, it) }, Modifier.fillMaxWidth(), label = { Text("API key") },
+                            visualTransformation = PasswordVisualTransformation(), singleLine = true)
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Button({ scope.launch {
+                                state = "Fetching..."
+                                state = try { "${Providers.refresh(ctx, p, v.trim())} models" } catch (e: Exception) { "Could not fetch. Check the key." }
+                                tick++
+                            } }, enabled = v.isNotBlank()) { Text("Fetch models") }
+                            TextButton({ help = !help }) { Text("How to get this key") }
+                            TextButton({ web(p.keyUrl) }) { Text("Open website") }
+                        }
+                        if (help) Text(p.steps, color = Muted)
+                    } } }
+                }
+                "about" -> {
+                    Panel { Text("WYRIX - AI Book Generator & Story Writer", fontWeight = FontWeight.Bold); Text("Write one prompt and get a book in Hindi, English or both, exported as PDF or EPUB.", color = Muted) }
+                    Panel {
+                        Text("Privacy", fontWeight = FontWeight.Bold)
+                        Text("Prompts and book text go to the AI providers whose keys you add. Keys are stored encrypted on this PC and books stay on this PC.", color = Muted)
+                        OutlinedButton({ web("https://wyrix.in/windows-privacy-policy.html") }) { Text("Full privacy policy") }
+                    }
+                    Panel {
+                        Text("AI content notice", fontWeight = FontWeight.Bold)
+                        Text("AI text can contain mistakes or unsuitable passages. Review it before you share or publish.", color = Muted)
+                        OutlinedButton({ report = true }) { Text("Report offensive content / send feedback") }
+                    }
+                }
+                "read" -> reading?.let { b ->
+                    Text(b.title, fontSize = 24.sp, fontWeight = FontWeight.Bold)
+                    var ch by remember(b.id) { mutableStateOf(0) }
+                    val all = Db.sections(b.id).groupBy { it.chIdx }.values.toList()
+                    all.getOrNull(ch)?.let { c ->
+                        Text(c[0].chTitle, color = Gold)
+                        SelectionContainer { Text(c.joinToString("\n\n") { listOf(it.text, it.text2).filter(String::isNotBlank).joinToString("\n\n") }) }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button({ ch-- }, enabled = ch > 0) { Text("Previous") }
+                        Button({ ch++ }, enabled = ch < all.size - 1) { Text("Next chapter") }
+                    }
                 }
             }
-        }
-        Row {
-            TextButton({ web("https://wyrix.in/windows-privacy-policy.html") }) { Text("Privacy policy") }
-            TextButton({ web("mailto:oxclub@proton.me?subject=Report%20content") }) { Text("Report content") }
-        }
+        } }
     }
 }
