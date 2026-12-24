@@ -1,0 +1,31 @@
+name: Windows Screenshot
+on: workflow_dispatch
+jobs:
+  shot:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: '17' }
+      - uses: gradle/actions/setup-gradle@v4
+        with: { gradle-version: '8.11.1' }
+      - run: gradle -p windows createDistributable
+      - shell: pwsh
+        env:
+          SKIKO_RENDER_API: SOFTWARE
+        run: |
+          Set-DisplayResolution -Width 1920 -Height 1080 -Force
+          Add-Type -AssemblyName System.Drawing
+          Add-Type -Name W -Namespace U -MemberDefinition '[DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int c); [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);'
+          $p = Start-Process "windows/build/compose/binaries/main/app/WyrixBook/WyrixBook.exe" -PassThru
+          Start-Sleep 20
+          $w = Get-Process WyrixBook | Where-Object { $_.MainWindowHandle -ne 0 } | Select-Object -First 1
+          if (-not $w) { throw "App window did not open" }
+          [U.W]::ShowWindow($w.MainWindowHandle, 3)
+          [U.W]::SetForegroundWindow($w.MainWindowHandle)
+          Start-Sleep 5
+          $b = New-Object System.Drawing.Bitmap 1920, 1080
+          [System.Drawing.Graphics]::FromImage($b).CopyFromScreen(0, 0, 0, 0, $b.Size)
+          $b.Save("$PWD/screenshot.png")
+      - uses: actions/upload-artifact@v4
+        with: { name: screenshot, path: screenshot.png }
