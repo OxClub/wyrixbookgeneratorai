@@ -1,0 +1,29 @@
+name: Windows MSIX
+on: workflow_dispatch
+jobs:
+  msix:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: '17' }
+      - uses: gradle/actions/setup-gradle@v4
+        with: { gradle-version: '8.11.1' }
+      - run: gradle -p windows createDistributable
+      - name: Pack MSIX
+        shell: pwsh
+        run: |
+          $app = "windows/build/compose/binaries/main/app/WyrixBook"
+          New-Item -ItemType Directory -Force "$app/Assets" | Out-Null
+          Add-Type -AssemblyName System.Drawing
+          $src = [System.Drawing.Image]::FromFile((Resolve-Path "app/src/main/res/mipmap-xxxhdpi/ic_launcher.png"))
+          foreach ($i in @{StoreLogo=50; Square44=44; Square150=150}.GetEnumerator()) {
+            $b = New-Object System.Drawing.Bitmap($src, $i.Value, $i.Value)
+            $b.Save("$PWD/$app/Assets/$($i.Key).png")
+          }
+          Copy-Item windows/AppxManifest.xml $app
+          $makeappx = Get-ChildItem "C:/Program Files (x86)/Windows Kits/10/bin/*/x64/makeappx.exe" | Sort-Object FullName | Select-Object -Last 1
+          & $makeappx pack /d $app /p WyrixBook.msix /o
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+      - uses: actions/upload-artifact@v4
+        with: { name: WyrixBook-msix, path: WyrixBook.msix }
